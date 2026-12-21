@@ -567,24 +567,28 @@ function fillBooks() {
 function renderProgressKeep(y) { renderProgress().then(() => {}); requestAnimationFrame(() => { const s = $('.scroll'); if (s) s.scrollTop = y; }); }
 
 /* ---------- Back-up ---------- */
-function exportBackup() {
+async function exportBackup() {
   const data = {};
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
-    if (k.startsWith('ereunate:')) data[k.slice(9)] = JSON.parse(localStorage.getItem(k));
+    if (!k.startsWith('ereunate:')) continue;
+    try { data[k.slice(9)] = JSON.parse(localStorage.getItem(k)); } catch { /* onleesbare waarde overslaan */ }
   }
   const payload = { app: 'ereunate', format: 1, exportedAt: new Date().toISOString(), data };
   const name = 'ereunate-backup-' + new Date().toISOString().slice(0, 10) + '.json';
   const blob = new Blob([JSON.stringify(payload, null, 1)], { type: 'application/json' });
+  // Alleen iPhone/iPad via het deelmenu: Chrome op Android weigert .json te delen, ook al zegt canShare van wel.
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const file = new File([blob], name, { type: 'application/json' });
-  if (navigator.canShare && navigator.canShare({ files: [file] })) {
-    navigator.share({ files: [file], title: 'Ereunate back-up' }).catch(() => {});
-    return;
+  if (ios && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return; }
+    catch (e) { if (e.name === 'AbortError') return; /* anders: gewoon downloaden */ }
   }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  toast('Back-up gedownload: ' + name);
 }
 function importBackup(file) {
   if (!file) return;
