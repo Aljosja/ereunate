@@ -478,3 +478,21 @@ mark{background:var(--mark);color:inherit;padding:0 2px;border-radius:3px}
 @keyframes tgt{0%,40%{background:var(--target)}100%{background:transparent}}
 .verse.hl.target{animation:none}
 @media (prefers-reduced-motion:reduce){.verse.target{animation:none}}
+
+/* ---------- Verwijzingen in notities ---------- */
+.nref{display:inline;margin:0;padding:4px 0;border:0;background:none;color:var(--accent);font:inherit;font-weight:600;text-align:left;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.mine-view{padding:0 14px 14px;max-height:40vh;overflow-y:auto;font:15px/1.6 var(--serif);overflow-wrap:anywhere}
+.nl-btn{align-self:flex-start;display:flex;align-items:center;gap:8px;max-width:100%;min-height:44px;padding:0 14px;border:1px solid var(--chip-line);border-radius:22px;background:var(--card);color:var(--accent);font-size:14px;font-weight:600;text-align:left}
+.nl-btn.on{border-color:var(--accent);background:var(--accent);color:var(--on-accent)}
+.nl-btn svg{width:18px;height:18px}
+.nl-form{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--accent);border-radius:14px;background:var(--card)}
+.nl-lab{font-size:14px;font-weight:600}
+.nl-form input{width:100%;min-height:44px;padding:0 12px;border:1px solid var(--chip-line);border-radius:12px;background:var(--bg);font-size:16px}
+.nl-prev{margin:0;font-size:14px;line-height:1.5;color:var(--ink-2)}
+.nl-act{display:flex;gap:8px}
+.nl-act .btn{flex:1;min-width:0;min-height:44px;padding:0 8px;font-size:14px}
+.nl-act .btn:disabled{opacity:.5;cursor:default}
+.nl-found{display:flex;flex-wrap:wrap;gap:8px}
+.nl-found .refchip{color:var(--accent);font-weight:600}
+.nl-found .nl-maybe{height:auto;min-height:38px;border-style:dashed;text-align:left}
+.nl-bad{flex-basis:100%;margin:0;font-size:13px;line-height:1.45;color:var(--ink-2)}

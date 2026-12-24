@@ -624,29 +624,117 @@ function setMark(bi, c, v, patch) {
 }
 const TAG_RE = /#([\p{L}\p{N}_-]+)/gu;
 function tagsOf(t) { return [...(t || '').matchAll(TAG_RE)].map(m => m[1].toLowerCase()); }
-function myNoteHTML(t, hl) {
-  const base = hl || esc(t);
-  return base.replace(TAG_RE, '<b class="tag">#$1</b>').replace(/\n/g, '<br>');
+
+/* Verwijzingen in eigen notities. Een getypte tekstplaats (Gen 43:14) wordt vanzelf een link;
+   een gekoppeld woord staat in de notitie als [woord](Gen 43:14). */
+const NOTE_LINK = /\[([^[\]\n]+)\]\(([^()\n]+)\)/g;
+const NOTE_REF = /(?<![\p{L}\p{N}#_-])([1-3]\s?\.?\s?)?([\p{L}\p{M}]{2,20})\.?\s{0,2}(\d{1,3})(?:(?:\s?:\s?|[.,]|\s?(?:vers|vs|v)\.?\s?)(\d{1,3}))?(?:[-–—](\d{1,3})(?::(\d{1,3}))?)?[ab]?(?![\p{L}\p{N}]|:\d)/giu;
+const REF_TIME = ['op', 'dan', 'am', 're'];            // gewone woorden: "dan 10:15" kan ook een tijd zijn
+const REF_WORD = [...REF_TIME, 'hand', 'job', 'mark', 'mar', 'mi', 'pr'];
+/* Geeft [{ i, n, r }] (link), { …, maybe: true } (voorstel) of { …, bad: 'uitleg' } (bestaat niet).
+   loose: de tekst is zeker als tekstplaats bedoeld, dus zonder twijfelgevallen. */
+function scanRefs(text, loose) {
+  const out = []; let m;
+  const re = new RegExp(NOTE_REF.source, NOTE_REF.flags);
+  while ((m = re.exec(text))) {
+    const key = fold(m[2]), hasV = m[4] != null;
+    const find = k => { const a = aliasList.find(x => x.k === k); return a ? a.i : (loose || (hasV && k.length >= 3)) ? findBook(k) : -1; };
+    let skip = 0, b = m[1] ? find(m[1][0] + key) : -1;
+    if (b < 0) { skip = (m[1] || '').length; b = find(key); }
+    if (b < 0) { re.lastIndex = m.index + 1; continue; }
+    const hit = { i: m.index + skip, n: m[0].length - skip };
+    const B = BOOKS[b], cap = m[2][0] !== m[2][0].toLowerCase();
+    let c = +m[3], v = hasV ? +m[4] : 0, c2 = c, v2 = v;
+    if (hasV) { if (m[6]) { c2 = +m[5]; v2 = +m[6]; } else if (m[5]) v2 = +m[5]; }
+    else if (B.v.length === 1 && c > 1) { v = c; v2 = +m[5] || v; c = c2 = 1; }   // "Judas 3" is vers 3
+    else if (m[5]) c2 = +m[5];
+    if (!loose) {
+      if (!cap && (hasV ? REF_TIME : REF_WORD).includes(key)) { if (!hasV) continue; hit.maybe = true; }
+      else if (!hasV && REF_TIME.includes(key)) hit.maybe = true;
+    }
+    if (c < 1 || c > B.v.length) hit.bad = `${B.name} heeft ${B.v.length} hoofdstuk${B.v.length === 1 ? '' : 'ken'}`;
+    else if ((hasV && v < 1) || v > B.v[c - 1]) hit.bad = `${B.name} ${c} heeft ${B.v[c - 1]} verzen`;
+    if (hit.bad) { if (hasV && !hit.maybe) out.push(hit); continue; }
+    c2 = Math.min(c2, B.v.length);
+    if (c2 < c) { c2 = c; v2 = v; }
+    if (v) { v2 = Math.min(v2, B.v[c2 - 1]); if (v2 < 1 || (c2 === c && v2 < v)) { c2 = c; v2 = v; } }
+    hit.r = [b, c, v, c2, v2];
+    out.push(hit);
+  }
+  return out;
 }
+/* Hele tekst als één tekstplaats: { r }, { bad } of null */
+function parseTarget(t) {
+  const s = t.trim(), h = scanRefs(s, true)[0];
+  return h && h.i === 0 && h.n === s.length ? h : null;
+}
+/* Notitie in stukken: [{ i, t, r?, maybe?, bad? }], met i = plek in de notitie */
+function noteParts(t) {
+  const out = []; let at = 0;
+  const plain = (from, to) => {
+    const s = t.slice(from, to); let k = 0;
+    scanRefs(s).forEach(h => {
+      if (h.i > k) out.push({ i: from + k, t: s.slice(k, h.i) });
+      out.push({ ...h, i: from + h.i, t: s.slice(h.i, h.i + h.n) });
+      k = h.i + h.n;
+    });
+    if (k < s.length) out.push({ i: from + k, t: s.slice(k) });
+  };
+  for (const m of t.matchAll(NOTE_LINK)) {
+    const h = parseTarget(m[2]);
+    if (!h || !h.r) continue;
+    plain(at, m.index);
+    out.push({ i: m.index, t: m[1], r: h.r });
+    at = m.index + m[0].length;
+  }
+  plain(at, t.length);
+  return out;
+}
+const noteText = t => noteParts(t || '').map(p => p.t).join('');   // leesbare tekst, zonder linkcodes
+function myNoteHTML(t, matcher) {
+  return noteParts(t).map(p => {
+    const h = (matcher ? highlight(p.t, 'sv', matcher) : esc(p.t));
+    if (p.r && !p.maybe) return `<button type="button" class="nref" data-nref="${p.r.join('.')}" aria-label="${esc(p.t)}, open ${esc(refLabelFull(p.r))}">${h}</button>`;
+    return h.replace(/(?<!&)#([\p{L}\p{N}_-]+)/gu, '<b class="tag">#$1</b>').replace(/\n/g, '<br>');
+  }).join('');
+}
+// Eén afhandeling voor leestekst, verspaneel, Mijn en zoeken; vóór de klik op het vers of de kaart eromheen
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-nref]'); if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  if (document.activeElement) document.activeElement.blur();
+  closeVerseBar();
+  const r = b.dataset.nref.split('.').map(Number);
+  openVerseSheet(r[0], r[1], r[2] || 1, { ref: r });
+}, true);
+const LINK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7L12 5"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7L12 19"/></svg>';
 function mineHTML(bi, c, v) {
   const m = markFor(bi, c, v) || { col: 0, note: '' };
   const sw = [0, ...COLORS.map((_, i) => i + 1)].map(i =>
     `<button class="sw sw-${i}" role="radio" data-col="${i}" aria-checked="${m.col === i}" aria-label="${i ? COLORS[i - 1] : 'Geen markering'}">${i ? ICON.check : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5"/></svg>'}</button>`).join('');
   return `<section class="mine" aria-label="Markeren en notitie">
     <button class="mine-sum" aria-expanded="false">${mineSummary(m)}</button>
+    <div class="mine-view"${(m.note || '').trim() ? '' : ' hidden'}>${myNoteHTML((m.note || '').trim())}</div>
     <div class="mine-body" hidden>
     <div class="mine-h"><h3 class="sh-h">Markeren</h3><span class="mine-c">${m.col ? COLORS[m.col - 1] : 'Niet gemarkeerd'}</span></div>
     <div class="swatches" role="radiogroup" aria-label="Kleur">${sw}</div>
     <label class="sh-h" for="my-note">Mijn notitie</label>
-    <textarea id="my-note" rows="2" placeholder="Schrijf je gedachten… Met #thema groepeer je verzen.">${esc(m.note || '')}</textarea>
+    <textarea id="my-note" rows="2" placeholder="Schrijf je gedachten… Typ Gen 43:14 voor een link, #thema om te groeperen.">${esc(m.note || '')}</textarea>
+    <button type="button" class="nl-btn">${LINK_ICON}<span></span></button>
+    <form class="nl-form" hidden>
+      <label class="nl-lab"></label>
+      <input type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done" placeholder="Bijv. gen 43:14" aria-label="Tekstplaats">
+      <p class="nl-prev" aria-live="polite" hidden></p>
+      <div class="nl-act"><button type="button" class="btn" data-nl="cancel">Annuleer</button><button type="button" class="btn" data-nl="unlink" hidden>Ontkoppel</button><button type="submit" class="btn primary" disabled>Koppel</button></div>
+    </form>
+    <div class="nl-found" hidden></div>
     <small class="mine-s">${m.t ? 'Bewaard ' + new Date(m.t).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short' }) : 'Wordt vanzelf bewaard.'}</small>
     </div>
   </section>`;
 }
-function mineSummary(m) {
-  const note = (m.note || '').trim().replace(/\s+/g, ' ');
-  return `<span class="mine-ico">${ICON.pen}</span>` + (note
-    ? `<span class="ms-t ms-n">${myNoteHTML(note)}</span><span class="ms-act">Bewerk</span>`
+function mineSummary(m, open) {
+  return `<span class="mine-ico">${ICON.pen}</span>` + ((m.note || '').trim()
+    ? `<span class="ms-t">Mijn notitie</span><span class="ms-act">${open ? 'Klaar' : 'Bewerk'}</span>`
     : `<span class="ms-t">${m.col ? 'Notitie toevoegen' : 'Kleur of notitie toevoegen'}</span><span class="ms-act">${ICON.down}</span>`);
 }
 function openMine(el, focus) {
@@ -662,10 +750,17 @@ function wireMine(root, bi, c, v) {
   const status = sec.querySelector('.mine-s');
   const sum = sec.querySelector('.mine-sum');
   const bodyEl = sec.querySelector('.mine-body');
+  const viewEl = sec.querySelector('.mine-view');
+  let lastSum = '';
   const refresh = () => {
     if (redrawReader) redrawReader();
     const m = markFor(bi, c, v) || { col: 0, note: '' };
-    sum.innerHTML = mineSummary(m);
+    // alleen bij verandering: anders verdwijnt de knop onder je vinger als het bewaren bij blur gebeurt
+    const sumHTML = mineSummary(m, !bodyEl.hidden);
+    if (sumHTML !== lastSum) sum.innerHTML = lastSum = sumHTML;
+    const note = (m.note || '').trim();
+    viewEl.innerHTML = myNoteHTML(note);
+    viewEl.hidden = !note || !bodyEl.hidden;
     const sheet = root.closest('.sheet');
     const dot = sheet && sheet.querySelector('.colbtn .dot');
     if (dot) { dot.className = 'dot' + (m.col ? ' hl-' + m.col : ' none'); dot.parentElement.setAttribute('aria-label', 'Markering: ' + (m.col ? COLORS[m.col - 1] : 'geen') + ', wijzigen'); }
@@ -674,6 +769,7 @@ function wireMine(root, bi, c, v) {
     e.stopPropagation();
     const open = bodyEl.hidden;
     bodyEl.hidden = !open; sum.setAttribute('aria-expanded', String(open)); sec.classList.toggle('open', open);
+    refresh();
     if (open) setTimeout(grow, 0);
   };
   const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight + 2, 260) + 'px'; };
@@ -686,10 +782,102 @@ function wireMine(root, bi, c, v) {
     refresh();
   });
   let timer = null;
-  const save = () => { clearTimeout(timer); setMark(bi, c, v, { note: ta.value }); status.textContent = 'Bewaard.'; refresh(); };
+  const save = () => { clearTimeout(timer); timer = null; setMark(bi, c, v, { note: ta.value }); status.textContent = 'Bewaard.'; refresh(); };
   ta.oninput = () => { grow(); status.textContent = 'Bewaren…'; clearTimeout(timer); timer = setTimeout(save, 500); };
   ta.onblur = () => { if (timer) save(); };
   setTimeout(grow, 0);
+  wireNoteLinks(sec, ta);
+}
+/* Woord koppelen aan een vers, en tonen welke tekstplaatsen in de notitie herkend zijn */
+function wireNoteLinks(sec, ta) {
+  const btn = sec.querySelector('.nl-btn'), form = sec.querySelector('.nl-form'), found = sec.querySelector('.nl-found');
+  const inp = form.querySelector('input'), prev = form.querySelector('.nl-prev');
+  const ok = form.querySelector('[type=submit]'), unlink = form.querySelector('[data-nl="unlink"]');
+  let sel = null;
+  // selectie zonder spaties eromheen; raakt die een bestaande koppeling, dan de hele koppeling
+  const selection = () => {
+    let a = ta.selectionStart, b = ta.selectionEnd; const t = ta.value;
+    for (const m of t.matchAll(NOTE_LINK)) {
+      const end = m.index + m[0].length;
+      if (a < end && b > m.index) return { a: m.index, b: end, label: m[1], target: m[2] };
+    }
+    while (a < b && /\s/.test(t[a])) a++;
+    while (b > a && /\s/.test(t[b - 1])) b--;
+    return { a, b, label: t.slice(a, b).replace(/[[\]\s]+/g, ' ').trim(), target: '' };
+  };
+  const short = s => s.length > 24 ? s.slice(0, 22) + '…' : s;
+  const syncBtn = () => {
+    const s = selection();
+    btn.classList.toggle('on', !!s.label);
+    btn.querySelector('span').textContent = s.target ? `Koppeling van ‘${short(s.label)}’ wijzigen` : s.label ? `Koppel ‘${short(s.label)}’ aan vers` : 'Vers invoegen';
+  };
+  const syncFound = () => {
+    const seen = new Set(); let html = '';
+    noteParts(ta.value).forEach(p => {
+      const k = p.bad || (p.r && p.r.join('.') + (p.maybe ? '?' : ''));
+      if (!k || seen.has(k)) return; seen.add(k);
+      if (p.bad) html += `<p class="nl-bad"><b>${esc(p.t)}</b> bestaat niet: ${esc(p.bad)}.</p>`;
+      else if (p.maybe) html += `<button type="button" class="refchip nl-maybe" data-at="${p.i}" data-n="${p.t.length}" data-to="${esc(refText(p.r))}">‘${esc(p.t)}’ koppelen aan ${esc(refText(p.r))}?</button>`;
+      else html += `<button type="button" class="refchip" data-nref="${p.r.join('.')}" aria-label="Open ${esc(refLabelFull(p.r))}">${esc(refText(p.r))}</button>`;
+    });
+    found.innerHTML = html; found.hidden = !html;
+  };
+  const replace = (a, b, text) => {
+    ta.setRangeText(text, a, b, 'end');
+    ta.dispatchEvent(new Event('input'));
+    ta.focus(); syncBtn();
+  };
+  const preview = () => {
+    const h = parseTarget(inp.value);
+    ok.disabled = !(h && h.r);
+    prev.hidden = !inp.value.trim();
+    if (h && h.r) {
+      const [b, c, v] = h.r, t = SV[b][c - 1][(v || 1) - 1];
+      prev.innerHTML = `<b>${esc(refLabelFull(h.r))}</b> ${esc(t.length > 140 ? t.slice(0, 138) + '…' : t)}`;
+    } else prev.textContent = h ? h.bad + '.' : 'Nog geen tekstplaats herkend.';
+  };
+  const close = () => { form.hidden = true; btn.hidden = false; ta.focus(); syncBtn(); };
+  btn.onpointerdown = e => e.preventDefault();      // selectie en toetsenbord behouden
+  btn.onclick = e => {
+    e.stopPropagation();
+    sel = selection();
+    form.querySelector('.nl-lab').textContent = sel.label ? `Koppel ‘${short(sel.label)}’ aan` : 'Welk vers wil je invoegen?';
+    ok.textContent = sel.label ? 'Koppel' : 'Voeg in';
+    unlink.hidden = !sel.target;
+    const own = sel.label && parseTarget(sel.label);
+    inp.value = sel.target || (own && own.r ? sel.label : '');
+    form.hidden = false; btn.hidden = true;
+    preview(); inp.focus(); form.scrollIntoView({ block: 'nearest' });
+  };
+  inp.oninput = preview;
+  form.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  form.onclick = e => {
+    const b = e.target.closest('[data-nl]'); if (!b) return;
+    close();
+    if (b.dataset.nl === 'unlink') replace(sel.a, sel.b, sel.label);
+  };
+  form.onsubmit = e => {
+    e.preventDefault();
+    const h = parseTarget(inp.value); if (!h || !h.r) return;
+    const to = refText(h.r), t = ta.value;
+    let text = `[${sel.label || to}](${to})`;
+    if (!sel.label) {
+      if (scanRefs(to).some(x => x.r && !x.maybe)) text = to;      // wordt vanzelf herkend
+      if (sel.a > 0 && !/[\s(]/.test(t[sel.a - 1])) text = ' ' + text;
+      if (/[\p{L}\p{N}]/u.test(t[sel.b] || '')) text += ' ';
+    }
+    close(); replace(sel.a, sel.b, text);
+  };
+  found.addEventListener('click', e => {
+    const b = e.target.closest('.nl-maybe'); if (!b) return;
+    const a = +b.dataset.at, z = a + +b.dataset.n;
+    replace(a, z, `[${ta.value.slice(a, z)}](${b.dataset.to})`);
+  });
+  ta.addEventListener('input', () => { syncFound(); syncBtn(); });
+  ['select', 'keyup', 'pointerup', 'focus'].forEach(n => ta.addEventListener(n, () => setTimeout(syncBtn, 0)));
+  const onSel = () => { if (!sec.isConnected) document.removeEventListener('selectionchange', onSel); else if (document.activeElement === ta) syncBtn(); };
+  document.addEventListener('selectionchange', onSel);
+  syncBtn(); syncFound();
 }
 
 /* ---------- Tab Mijn: verzen ---------- */
@@ -769,7 +957,7 @@ async function runSearchExtra(q, gotoCard, box) {
       if (!(m.note || '').trim()) return;
       const [b, c, v] = k.split(':').map(Number);
       if (!inScope(b)) return;
-      const ns = normalize(m.note, 'sv');
+      const ns = normalize(noteText(m.note), 'sv');
       if (matcher.tests.every(t => t.test(ns))) hits.push({ b, c, v, note: m.note, col: m.col });
     });
     hits.sort((a, b) => a.b - b.b || a.c - b.c || a.v - b.v);
@@ -799,7 +987,7 @@ async function runSearchExtra(q, gotoCard, box) {
       const vt = SV[h.b][h.c - 1][h.v - 1];
       if (where === 'mine') {
         html += `<a class="card mycard" href="${readHref(h.b, h.c, h.v)}"><span class="mc-h">${h.col ? `<span class="dot hl-${h.col}" aria-label="${COLORS[h.col - 1]}"></span>` : ''}<b class="ref">${esc(refLabel(h.b, h.c, h.v))}</b></span>
-          <span class="mc-note">${ICON.pen}<span>${myNoteHTML(h.note, highlight(h.note, 'sv', matcher))}</span></span>
+          <span class="mc-note">${ICON.pen}<span>${myNoteHTML(h.note, matcher)}</span></span>
           <span class="txt small">${esc(vt.length > 120 ? vt.slice(0, 118) + '…' : vt)}</span></a>`;
       } else {
         const n = KT[h.b][h.c - 1][h.v - 1][h.i];

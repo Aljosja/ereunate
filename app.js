@@ -62,11 +62,13 @@ function applySize() { document.documentElement.style.setProperty('--size', sett
 /* ---------- Tekstplaatsen herkennen ("joh 3:16", "1 kor 13", "ps 23") ---------- */
 const fold = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const EXTRA_ALIASES = {
-  Gen: ['gn'], Exod: ['exo', 'exod'], Deut: ['dt'], Josh: ['jozua'], Judg: ['ri', 'richteren', 're'],
+  Gen: ['gn'], Exod: ['exo', 'exod'], Deut: ['dt'], Josh: ['jozua'], Judg: ['ri', 'richteren', 're', 'rechters', 'richt'],
   Ps: ['psalm', 'psalmen', 'psa'], Prov: ['spreuken'], Eccl: ['prediker', 'pr'], Song: ['hl', 'hooglied'],
-  Isa: ['jesaja'], Lam: ['kl'], Ezek: ['eze', 'ezech'], Matt: ['mt', 'mat'], Mark: ['mk', 'mar', 'mr'],
-  Luke: ['lk', 'lu'], John: ['jh', 'jn'], Acts: ['hnd', 'hd'], Phlm: ['flm', 'filemon'], Heb: ['heb'],
-  '1Pet': ['1pe', '1pet'], '2Pet': ['2pe', '2pet'], Rev: ['op', 'opb', 'apk'], Esth: ['ester'], Joel: ['joel']
+  Isa: ['jesaja'], Lam: ['kl'], Ezek: ['eze', 'ezech'], Matt: ['mt', 'mat', 'matteus', 'matth'], Mark: ['mk', 'mar', 'mr', 'marcus'],
+  Luke: ['lk', 'lu', 'luc', 'lucas'], John: ['jh', 'jn'], Acts: ['hnd', 'hd'], Phlm: ['flm', 'filemon'], Heb: ['heb'],
+  '1Pet': ['1pe', '1pet'], '2Pet': ['2pe', '2pet'], Rev: ['op', 'opb', 'apk', 'openbaringen'], Esth: ['ester'], Joel: ['joel'],
+  '1Cor': ['1co', '1korinthiers', '1korintiers'], '2Cor': ['2co', '2korinthiers', '2korintiers'], Eph: ['efeziers'], Jas: ['jacobus', 'jac'],
+  '1Tim': ['1timoteus'], '2Tim': ['2timoteus'], '1Thess': ['1tess', '1tessalonicenzen'], '2Thess': ['2tess', '2tessalonicenzen']
 };
 let aliasList = null;
 function buildAliases() {
